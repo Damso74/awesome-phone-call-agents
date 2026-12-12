@@ -25,6 +25,12 @@ Extracted fields:
 }
 ```
 
+For `--input`, supply one JSON object. Use non-empty strings for the schedule,
+destination, message and any adapter ID or command. Use `UTC` or a named IANA
+timezone recognized by the local Node.js runtime. If the zone is unknown, ask
+the user to confirm it before rendering the prompt. Omit `lateRunWindowMinutes`
+for the 30-minute default or supply an integer from 1 to 1440.
+
 Expected setup result:
 
 ```text

@@ -24,6 +24,27 @@ const E164_RE = /^\+[1-9]\d{6,14}$/;
 const LOCAL_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const IANA_TZ_RE = /^[A-Za-z_]+(?:\/[A-Za-z0-9_+\-]+)+$/;
 
+function isReminderObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isNonBlankString(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isSupportedTimezone(timezone) {
+  if (timezone === "UTC") return true;
+  // Intl also accepts offsets and abbreviations. Require a named zone first.
+  if (!IANA_TZ_RE.test(timezone)) return false;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: timezone });
+    return true;
+  } catch (error) {
+    if (error instanceof RangeError) return false;
+    throw error;
+  }
+}
+
 export function parseReminderArgs(argv) {
   const result = {};
 
@@ -85,14 +106,28 @@ export function parseReminderArgs(argv) {
       result.input === "-"
         ? fs.readFileSync(0, "utf8")
         : fs.readFileSync(result.input, "utf8");
-    const fromFile = JSON.parse(inputText);
-    return { ...fromFile, ...Object.fromEntries(Object.entries(result).filter(([key]) => key !== "input")) };
+    let fromFile;
+    try {
+      fromFile = JSON.parse(inputText);
+    } catch {
+      // JSON.parse errors can include the destination or reminder message.
+      throw new Error("Invalid JSON in reminder input");
+    }
+    if (!isReminderObject(fromFile)) {
+      throw new Error("Reminder input must be a JSON object");
+    }
+    delete fromFile.help; // Only an explicit CLI flag can skip validation.
+    delete result.input;
+    return { ...fromFile, ...result };
   }
 
   return result;
 }
 
 export function validateReminderInput(input) {
+  if (!isReminderObject(input)) {
+    return { ok: false, errors: ["Reminder input must be a JSON object"], value: null };
+  }
   const errors = [];
   const normalized = {
     cadence: input.cadence,
@@ -100,35 +135,41 @@ export function validateReminderInput(input) {
     timezone: input.timezone,
     phoneNumber: input.phoneNumber,
     reminderMessage: input.reminderMessage,
-    lateRunWindowMinutes: input.lateRunWindowMinutes ?? 30,
+    lateRunWindowMinutes: input.lateRunWindowMinutes === undefined ? 30 : input.lateRunWindowMinutes,
     clientAdapterId: input.clientAdapterId,
     calleCommand: input.calleCommand,
   };
 
-  if (!normalized.cadence) {
+  if (!isNonBlankString(normalized.cadence)) {
     errors.push("cadence is required");
   }
 
-  if (!normalized.localTime) {
+  if (!isNonBlankString(normalized.localTime)) {
     errors.push("localTime is required");
   } else if (!LOCAL_TIME_RE.test(normalized.localTime)) {
     errors.push("localTime must be HH:MM in 24-hour format");
   }
 
-  if (!normalized.timezone) {
+  if (!isNonBlankString(normalized.timezone)) {
     errors.push("timezone is required");
-  } else if (!IANA_TZ_RE.test(normalized.timezone) && normalized.timezone !== "UTC") {
-    errors.push("timezone must be an IANA timezone such as America/New_York");
+  } else if (!isSupportedTimezone(normalized.timezone)) {
+    errors.push("timezone must be a supported IANA timezone such as America/New_York or UTC");
   }
 
-  if (!normalized.phoneNumber) {
+  if (!isNonBlankString(normalized.phoneNumber)) {
     errors.push("phoneNumber is required");
   } else if (!E164_RE.test(normalized.phoneNumber)) {
     errors.push("phoneNumber must be E.164 and include a country code");
   }
 
-  if (!normalized.reminderMessage || !String(normalized.reminderMessage).trim()) {
+  if (!isNonBlankString(normalized.reminderMessage)) {
     errors.push("reminderMessage is required");
+  }
+
+  for (const field of ["clientAdapterId", "calleCommand"]) {
+    if (normalized[field] !== undefined && !isNonBlankString(normalized[field])) {
+      errors.push(`${field} must be a non-empty string`);
+    }
   }
 
   if (!Number.isInteger(normalized.lateRunWindowMinutes)) {

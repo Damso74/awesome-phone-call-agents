@@ -1531,6 +1531,14 @@ def validate_call_reminder_acceptance_rules() -> None:
             "lateRunRisk:",
         ],
     )
+    tests = subprocess.run(
+        ["node", "--test", str(skill_dir / "scripts" / "validate-reminder-input.test.mjs")],
+        cwd=ROOT,
+        capture_output=True,
+        encoding="utf-8",
+    )
+    if tests.returncode != 0:
+        fail("Call reminder input tests failed:\n" + tests.stdout + tests.stderr)
 
 
 def validate_outbound_call_skill_creator_acceptance_rules() -> None:
